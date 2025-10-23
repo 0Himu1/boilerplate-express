@@ -1,0 +1,32 @@
+<section>
+  <h1>Knowledge Base</h1>
+  <h2>Three-Layer Architecture</h2>
+  <ul>
+    <li>Controllers: receive requests, validate input, send responses.</li>
+    <li>Services: encapsulate business logic and orchestration.</li>
+    <li>Models: database schemas and persistence operations.</li>
+  </ul>
+
+  <h2>Recommended Folder Structure</h2>
+  <ul>
+    <li><code>src/config</code>: environment and app config.</li>
+    <li><code>src/database</code>: database connectors.</li>
+    <li><code>src/routes</code>, <code>src/controllers</code>, <code>src/services</code>, <code>src/models</code>.</li>
+    <li><code>src/middlewares</code>: logging, errors, auth.</li>
+    <li><code>src/utils</code>: helpers, event bus.</li>
+    <li><code>src/subscribers</code>: domain event listeners.</li>
+  </ul>
+
+  <h2>Testing Strategy</h2>
+  <ul>
+    <li>Unit tests for controllers and services.</li>
+    <li>Contract tests for inter-service communication.</li>
+    <li>Integration tests for end-to-end flows.</li>
+  </ul>
+
+  <h2>Logging & Monitoring</h2>
+  <ul>
+    <li>Logging via <code>winston</code> and HTTP logs via <code>morgan</code>.</li>
+    <li>Application monitoring with metrics, dashboards, and alerts.</li>
+  </ul>
+</section>

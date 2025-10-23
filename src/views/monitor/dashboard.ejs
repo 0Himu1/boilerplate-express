@@ -1,0 +1,555 @@
+<section class="monitor-dashboard">
+	<h1>Monitoring Dashboard</h1>
+	<div id="monitor-root"></div>
+</section>
+
+<!-- React UMD -->
+<script
+	nonce="<%= nonce %>"
+	src="/vendor/react/react.production.min.js"
+></script>
+<script
+	nonce="<%= nonce %>"
+	src="/vendor/react-dom/react-dom.production.min.js"
+></script>
+<!-- Socket.IO client -->
+<script nonce="<%= nonce %>" src="/socket.io/socket.io.js"></script>
+<!-- Custom MicroChart (vanilla JS) -->
+<script nonce="<%= nonce %>" src="/static/js/microchart.js"></script>
+
+<script nonce="<%= nonce %>">
+	const e = React.createElement;
+
+	// Removed debug helpers and console usage
+
+	// Register a minimal dark theme
+	if (window.echarts && !window.__easeItDarkRegistered) {
+		window.__easeItDarkRegistered = true;
+		echarts.registerTheme('easeItDark', {
+			backgroundColor: '#0b1520',
+			textStyle: { color: '#eaf2f8' },
+			axisPointer: { lineStyle: { color: '#8ab6d6' } },
+			xAxis: {
+				axisLine: { lineStyle: { color: '#8ab6d6' } },
+				axisLabel: { color: '#cfe6f6' },
+			},
+			yAxis: {
+				axisLine: { lineStyle: { color: '#8ab6d6' } },
+				axisLabel: { color: '#cfe6f6' },
+			},
+			grid: { borderColor: '#173047' },
+		});
+	}
+
+	// Utilities
+	const useDebounced = (value, delay) => {
+		const [debounced, setDebounced] = React.useState(value);
+		React.useEffect(() => {
+			const id = setTimeout(() => setDebounced(value), delay);
+			return () => clearTimeout(id);
+		}, [value, delay]);
+		return debounced;
+	};
+
+	// Toolbar for filters, sort, pagination and theme
+	function Toolbar({
+		filters,
+		setFilters,
+		sort,
+		setSort,
+		page,
+		setPage,
+		limit,
+		setLimit,
+		total,
+		loading,
+		error,
+		theme,
+		setTheme,
+	}) {
+		const onDate = key => ev =>
+			setFilters({
+				...filters,
+				[key]: ev.target.value ? new Date(ev.target.value).getTime() : '',
+			});
+		const onChange = key => ev =>
+			setFilters({ ...filters, [key]: ev.target.value });
+		const toggleSort = () => setSort(sort === 'asc' ? 'desc' : 'asc');
+		const totalPages = Math.max(1, Math.ceil(total / limit));
+
+		return e(
+			'div',
+			{
+				className: 'toolbar',
+				role: 'toolbar',
+				'aria-label': 'Monitoring controls',
+			},
+			[
+				e('label', {}, [
+					'Search',
+					e('input', {
+						type: 'search',
+						placeholder: 'Search...',
+						value: filters.search,
+						onChange: onChange('search'),
+						'aria-label': 'Search logs',
+					}),
+				]),
+				e('label', {}, [
+					'Status',
+					e(
+						'select',
+						{
+							value: filters.status,
+							onChange: onChange('status'),
+							'aria-label': 'Status code filter',
+						},
+						[
+							e('option', { value: '' }, 'All'),
+							e('option', { value: '200' }, '200'),
+							e('option', { value: '201' }, '201'),
+							e('option', { value: '400' }, '400'),
+							e('option', { value: '404' }, '404'),
+							e('option', { value: '500' }, '500'),
+							e('option', { value: '502' }, '502'),
+						]
+					),
+				]),
+				e('label', {}, [
+					'Start',
+					e('input', {
+						type: 'datetime-local',
+						onChange: onDate('start'),
+						'aria-label': 'Start time',
+					}),
+				]),
+				e('label', {}, [
+					'End',
+					e('input', {
+						type: 'datetime-local',
+						onChange: onDate('end'),
+						'aria-label': 'End time',
+					}),
+				]),
+				e(
+					'button',
+					{ onClick: toggleSort, 'aria-label': 'Toggle timestamp sort' },
+					sort === 'asc' ? 'Sort ↑' : 'Sort ↓'
+				),
+				e('div', { className: 'spacer' }),
+				e('label', {}, [
+					'Rows',
+					e(
+						'select',
+						{ value: limit, onChange: ev => setLimit(Number(ev.target.value)) },
+						[
+							e('option', { value: 100 }, '100'),
+							e('option', { value: 200 }, '200'),
+							e('option', { value: 500 }, '500'),
+						]
+					),
+				]),
+				e('label', {}, [
+					'Theme',
+					e(
+						'select',
+						{
+							value: theme,
+							onChange: ev => setTheme(ev.target.value),
+							'aria-label': 'Theme',
+						},
+						[
+							e('option', { value: 'light' }, 'Light'),
+							e('option', { value: 'easeItDark' }, 'Dark'),
+						]
+					),
+				]),
+				e(
+					'div',
+					{
+						className: 'pagination',
+						role: 'navigation',
+						'aria-label': 'Pagination',
+					},
+					[
+						e(
+							'button',
+							{
+								onClick: () => setPage(Math.max(1, page - 1)),
+								disabled: page <= 1,
+							},
+							'Prev'
+						),
+						e('span', {}, `Page ${page} of ${totalPages}`),
+						e(
+							'button',
+							{
+								onClick: () => setPage(Math.min(totalPages, page + 1)),
+								disabled: page >= totalPages,
+							},
+							'Next'
+						),
+					]
+				),
+				e(
+					'span',
+					{ className: 'status', 'aria-live': 'polite', role: 'status' },
+					error ? `Error: ${error}` : loading ? 'Loading…' : 'Ready'
+				),
+			]
+		);
+	}
+
+	const Row = React.memo(function Row({ row }) {
+		return e('tr', {}, [
+			e('td', {}, new Date(row.ts).toLocaleString()),
+			e('td', {}, row.method || ''),
+			e('td', {}, row.route || ''),
+			e('td', {}, row.url || row.route || ''),
+			e('td', {}, String(row.status || '')),
+			e('td', {}, Number(row.durationMs || 0).toFixed(2)),
+		]);
+	});
+
+	function VirtualizedBody({ rows, height }) {
+		const rowHeight = 32;
+		const [scrollTop, setScrollTop] = React.useState(0);
+		const onScroll = ev => setScrollTop(ev.currentTarget.scrollTop);
+		const total = rows.length;
+		const startIndex = Math.max(0, Math.floor(scrollTop / rowHeight) - 3);
+		const visibleCount = Math.ceil(height / rowHeight) + 6;
+		const endIndex = Math.min(total, startIndex + visibleCount);
+		const topPad = startIndex * rowHeight;
+		const bottomPad = (total - endIndex) * rowHeight;
+		const visible = rows.slice(startIndex, endIndex);
+
+		return e(
+			'div',
+			{ style: { maxHeight: height + 'px', overflow: 'auto' }, onScroll },
+			[
+				e('table', { className: 'table', role: 'table' }, [
+					e('thead', {}, [
+						e('tr', {}, [
+							e('th', { role: 'columnheader' }, 'Timestamp'),
+							e('th', { role: 'columnheader' }, 'Method'),
+							e('th', { role: 'columnheader' }, 'Route'),
+							e('th', { role: 'columnheader' }, 'URL'),
+							e('th', { role: 'columnheader' }, 'Status'),
+							e('th', { role: 'columnheader' }, 'Duration (ms)'),
+						]),
+					]),
+					e('tbody', {}, [
+						e('tr', { style: { height: topPad + 'px' } }),
+						...visible.map((r, idx) =>
+							e(Row, { key: startIndex + idx, row: r })
+						),
+						e('tr', { style: { height: bottomPad + 'px' } }),
+					]),
+				]),
+			]
+		);
+	}
+
+	// Charts component using MicroChart (vanilla JS)
+	function Charts({ series, theme }) {
+		const containerRef = React.useRef(null);
+		const reqRef = React.useRef(null);
+		const latRef = React.useRef(null);
+		const errRef = React.useRef(null);
+		const chartsRef = React.useRef({ req: null, lat: null, err: null });
+		const roRef = React.useRef(null);
+
+		const toSeries = (items, field) => {
+			const arr = (items || []).map(p => ({
+				label: new Date(p.ts).toLocaleTimeString(),
+				y: Number(p[field] || 0),
+			}));
+			return arr.length ? arr : window.MicroChart.sampleSeries(40);
+		};
+
+		React.useEffect(() => {
+			// Clean up previous charts
+			Object.values(chartsRef.current).forEach(inst => {
+				try {
+					inst?.destroy?.();
+				} catch (_) {}
+			});
+			chartsRef.current = { req: null, lat: null, err: null };
+			if (!window.MicroChart) {
+				return;
+			}
+			const themeName = theme === 'easeItDark' ? 'dark' : 'light';
+			chartsRef.current.req = new MicroChart(reqRef.current, {
+				theme: themeName,
+			});
+			chartsRef.current.lat = new MicroChart(latRef.current, {
+				theme: themeName,
+			});
+			chartsRef.current.err = new MicroChart(errRef.current, {
+				theme: themeName,
+			});
+
+			// Resize observer
+			if (containerRef.current && 'ResizeObserver' in window) {
+				roRef.current?.disconnect?.();
+				roRef.current = new ResizeObserver(() => {
+					for (const inst of Object.values(chartsRef.current)) inst?.resize?.();
+				});
+				roRef.current.observe(containerRef.current);
+			} else {
+				const onResize = () => {
+					for (const inst of Object.values(chartsRef.current)) inst?.resize?.();
+				};
+				window.addEventListener('resize', onResize);
+				return () => window.removeEventListener('resize', onResize);
+			}
+
+			return () => {
+				roRef.current?.disconnect?.();
+				for (const inst of Object.values(chartsRef.current)) {
+					try {
+						inst?.destroy?.();
+					} catch (_) {}
+				}
+			};
+		}, [theme]);
+
+		React.useEffect(() => {
+			const items = Array.isArray(series) ? series : [];
+			chartsRef.current.req?.setData(toSeries(items, 'reqRatePerSec'));
+			chartsRef.current.lat?.setData(toSeries(items, 'avgLatencyMs'));
+			chartsRef.current.err?.setData(toSeries(items, 'errorRatePct'));
+		}, [series]);
+
+		return e(
+			'div',
+			{
+				className: 'charts',
+				role: 'region',
+				'aria-label': 'Charts',
+				ref: containerRef,
+			},
+			[
+				e('div', { className: 'chart-card' }, [
+					e('h3', {}, 'Requests / sec'),
+					e('div', {
+						style: { height: '240px' },
+						className: 'chart',
+						ref: reqRef,
+						role: 'img',
+						'aria-label': 'Requests per second chart',
+					}),
+				]),
+				e('div', { className: 'chart-card' }, [
+					e('h3', {}, 'Avg Latency (ms)'),
+					e('div', {
+						style: { height: '240px' },
+						className: 'chart',
+						ref: latRef,
+						role: 'img',
+						'aria-label': 'Average latency chart',
+					}),
+				]),
+				e('div', { className: 'chart-card' }, [
+					e('h3', {}, 'Error Rate (%)'),
+					e('div', {
+						style: { height: '240px' },
+						className: 'chart',
+						ref: errRef,
+						role: 'img',
+						'aria-label': 'Error rate chart',
+					}),
+				]),
+			]
+		);
+	}
+
+	// App root component
+	function App() {
+		const [filters, setFilters] = React.useState({
+			start: '',
+			end: '',
+			status: '',
+			search: '',
+		});
+		const [sort, setSort] = React.useState('desc');
+		const [page, setPage] = React.useState(1);
+		const [limit, setLimit] = React.useState(200);
+		const [loading, setLoading] = React.useState(false);
+		const [error, setError] = React.useState('');
+		const [data, setData] = React.useState({ items: [], total: 0 });
+		const [series, setSeries] = React.useState([]);
+		const [theme, setTheme] = React.useState('light');
+
+		// Toggle polling with query param: ?poll=off (default to sockets when available)
+		const pollPrefOff = React.useMemo(() => {
+			try {
+				return new URLSearchParams(location.search).get('poll') === 'off';
+			} catch (_) {
+				return false;
+			}
+		}, []);
+		const [enablePolling, setEnablePolling] = React.useState(!pollPrefOff);
+
+		const debouncedSearch = useDebounced(filters.search, 300);
+
+		const queryString = React.useMemo(() => {
+			const qs = new URLSearchParams();
+			if (filters.start) qs.set('start', filters.start);
+			if (filters.end) qs.set('end', filters.end);
+			if (filters.status) qs.set('status', filters.status);
+			if (debouncedSearch) qs.set('search', debouncedSearch);
+			qs.set('page', page);
+			qs.set('limit', limit);
+			qs.set('sort', sort);
+			return qs.toString();
+		}, [
+			filters.start,
+			filters.end,
+			filters.status,
+			debouncedSearch,
+			page,
+			limit,
+			sort,
+		]);
+
+		const load = React.useCallback(async () => {
+			try {
+				setLoading(true);
+				const res = await fetch('/api/v1/monitor/logs?' + queryString);
+				const json = await res.json();
+				setData(json);
+				setError('');
+			} catch (e) {
+				setError('Logs fetch failed');
+			} finally {
+				setLoading(false);
+			}
+		}, [queryString]);
+
+		// Ensure initial table is populated from persisted NDJSON logs
+		React.useEffect(() => {
+			load();
+		}, [load]);
+
+		React.useEffect(() => {
+			// Socket bridge for real-time updates
+			let socket;
+			try {
+				socket = io();
+			} catch (_) {
+				socket = null;
+			}
+			if (!socket) return;
+			const onConnect = () => {
+				if (!pollPrefOff) setEnablePolling(false);
+			};
+			socket.on('connect', onConnect);
+			socket.on('monitor:timeseries', point => {
+				setSeries(prev => [...prev.slice(-999), point]);
+			});
+			socket.on('monitor:log', entry => {
+				// Append new entries to the top when viewing first page with default filters
+				setData(prev => {
+					try {
+						const filtersActive = Boolean(
+							filters.start ||
+								filters.end ||
+								filters.status ||
+								(filters.search && filters.search.length > 0)
+						);
+						if (page !== 1 || filtersActive || sort !== 'desc') return prev;
+						const items = [entry, ...(prev.items || [])].slice(0, limit);
+						const total = Number(prev.total || 0) + 1;
+						return { ...prev, items, total };
+					} catch (_) {
+						return prev;
+					}
+				});
+			});
+			return () => {
+				socket?.off('connect', onConnect);
+				socket?.off('monitor:timeseries');
+				socket?.off('monitor:log');
+				socket?.disconnect?.();
+			};
+		}, [
+			pollPrefOff,
+			page,
+			limit,
+			sort,
+			filters.start,
+			filters.end,
+			filters.status,
+			filters.search,
+		]);
+
+		React.useEffect(() => {
+			if (!enablePolling) return;
+			const id = setInterval(() => {
+				load();
+			}, 3000);
+			return () => clearInterval(id);
+		}, [load, enablePolling]);
+
+		React.useEffect(() => {
+			let mounted = true;
+			const refresh = async () => {
+				try {
+					const since = Date.now() - 60 * 60 * 1000;
+					const res = await fetch('/api/v1/monitor/timeseries?start=' + since);
+					const json = await res.json();
+					if (mounted) setSeries(json.items || []);
+				} catch (err) {
+					/* swallow */
+				}
+			};
+			refresh();
+			if (enablePolling) {
+				const id = setInterval(refresh, 5000);
+				return () => {
+					mounted = false;
+					clearInterval(id);
+				};
+			}
+			return () => {
+				mounted = false;
+			};
+		}, [enablePolling]);
+
+		const rows = React.useMemo(() => data.items || [], [data.items]);
+
+		return e(React.Fragment, {}, [
+			e(Charts, { series, theme }),
+			e(Toolbar, {
+				filters,
+				setFilters,
+				sort,
+				setSort,
+				page,
+				setPage,
+				limit,
+				setLimit,
+				total: data.total,
+				loading,
+				error,
+				theme,
+				setTheme,
+			}),
+			e(VirtualizedBody, { rows, height: 500 }),
+			e('div', { className: 'table-actions' }, [
+				e(
+					'a',
+					{
+						className: 'btn',
+						href: '/api/v1/monitor/logs/export.csv?' + queryString,
+						role: 'button',
+					},
+					'Export as CSV'
+				),
+			]),
+		]);
+	}
+
+	ReactDOM.createRoot(document.getElementById('monitor-root')).render(e(App));
+</script>
